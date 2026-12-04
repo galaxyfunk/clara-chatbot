@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { after } from 'next/server';
-import { handleCalendlyBooking } from '@/lib/integrations/calendly';
+import { bookingPayloadFromCalendlyWebhook, handleCalendlyBooking } from '@/lib/integrations/calendly';
 
 export async function POST(request: Request) {
   try {
@@ -12,24 +12,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true });
     }
 
-    const email = body.payload?.email as string | undefined;
-    const name = body.payload?.name as string | undefined;
-    const eventName = (body.payload?.scheduled_event?.name as string | undefined) ?? 'Discovery Call';
-    const startTime = body.payload?.scheduled_event?.start_time as string | undefined;
-    const sessionToken = body.payload?.tracking?.utm_content as string | undefined;
-
-    if (!email) {
+    const payload = bookingPayloadFromCalendlyWebhook(body);
+    if (!payload) {
       return NextResponse.json({ error: 'No email in payload' }, { status: 400 });
     }
 
     after(async () => {
-      await handleCalendlyBooking({
-        email,
-        name: name ?? null,
-        eventName,
-        startTime: startTime ?? null,
-        sessionToken,
-      });
+      await handleCalendlyBooking(payload);
     });
 
     return NextResponse.json({ received: true });
