@@ -780,7 +780,7 @@ export async function processChatStream(request: ChatRequest): Promise<Streaming
                       const hsResult = await upsertHubSpotContact({
                         email: sessionForEmail.visitor_email,
                         lead_source: 'Website',
-                        lifecyclestage: 'marketingqualifiedlead',
+                        lifecyclestage: 'lead',
                         clara_chat_summary: summaryText,
                         clara_session_url: sessionUrl,
                       }, hubspotKey);

@@ -60,7 +60,7 @@ export async function handleCalendlyBooking(payload: CalendlyBookingPayload): Pr
     const hubspotPayload = {
       email,
       ...(name ? { firstname: name.split(' ')[0], lastname: name.split(' ').slice(1).join(' ') || undefined } : {}),
-      lifecyclestage: 'salesqualifiedlead',
+      lifecyclestage: 'lead',
       lead_source: 'Clara',
       clara_chat_summary: claraChatSummary,
       clara_session_url: claraSessionUrl,
@@ -69,7 +69,7 @@ export async function handleCalendlyBooking(payload: CalendlyBookingPayload): Pr
     const result = await upsertHubSpotContact(hubspotPayload, apiKey);
 
     if (result.success && result.contactId) {
-      console.log('[Calendly] HubSpot contact upgraded to SQL. contactId:', result.contactId);
+      console.log('[Calendly] HubSpot contact saved. contactId:', result.contactId);
 
       if (payload.sessionToken) {
         const { error: updateError } = await supabase
