@@ -19,13 +19,30 @@ export function lifecycleStageForUpsert(
   return requested ?? DEFAULT_LIFECYCLE_STAGE;
 }
 
-async function lookupExistingLifecycleStage(
+/**
+ * Lead source to send on upsert.
+ * New contacts, and existing contacts with a blank source, get the requested
+ * value when the caller provided one. A source that is already set is left
+ * unchanged. If lookup failed, omit the property rather than overwrite.
+ */
+export function leadSourceForUpsert(
+  existingSource: string | null,
+  requested?: string,
+  lookupFailed = false,
+): string | undefined {
+  if (lookupFailed) return undefined;
+  if (existingSource !== null && existingSource.trim() !== '') return undefined;
+  const value = requested?.trim();
+  return value ? value : undefined;
+}
+
+async function lookupExistingContact(
   email: string,
   apiKey: string,
-): Promise<{ found: boolean; stage: string | null; lookupFailed: boolean }> {
+): Promise<{ found: boolean; stage: string | null; leadSource: string | null; lookupFailed: boolean }> {
   try {
     const response = await fetch(
-      `${HUBSPOT_API_BASE}/crm/v3/objects/contacts/${encodeURIComponent(email)}?idProperty=email&properties=lifecyclestage`,
+      `${HUBSPOT_API_BASE}/crm/v3/objects/contacts/${encodeURIComponent(email)}?idProperty=email&properties=lifecyclestage,lead_source`,
       {
         method: 'GET',
         headers: {
@@ -35,23 +52,26 @@ async function lookupExistingLifecycleStage(
     );
 
     if (response.status === 404) {
-      return { found: false, stage: null, lookupFailed: false };
+      return { found: false, stage: null, leadSource: null, lookupFailed: false };
     }
 
     if (!response.ok) {
       console.error('[HubSpot] Contact lookup failed:', response.status);
-      return { found: false, stage: null, lookupFailed: true };
+      return { found: false, stage: null, leadSource: null, lookupFailed: true };
     }
 
-    const data = await response.json() as { properties?: { lifecyclestage?: string } };
+    const data = await response.json() as { properties?: { lifecyclestage?: string; lead_source?: string } };
     const stage = typeof data?.properties?.lifecyclestage === 'string'
       ? data.properties.lifecyclestage
       : '';
-    return { found: true, stage, lookupFailed: false };
+    const leadSource = typeof data?.properties?.lead_source === 'string'
+      ? data.properties.lead_source
+      : '';
+    return { found: true, stage, leadSource, lookupFailed: false };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error('[HubSpot] Contact lookup error:', message);
-    return { found: false, stage: null, lookupFailed: true };
+    return { found: false, stage: null, leadSource: null, lookupFailed: true };
   }
 }
 
@@ -60,6 +80,8 @@ async function lookupExistingLifecycleStage(
  * Safe to call multiple times — same email = update, not duplicate.
  * Lifecycle is set to Lead only for new contacts. Existing contacts keep
  * their current stage, including when they book again.
+ * Lead source is written only when the caller provides one and the contact
+ * does not already have a source. Existing sources are left unchanged.
  */
 export async function upsertHubSpotContact(
   payload: HubSpotContactPayload,
@@ -68,17 +90,22 @@ export async function upsertHubSpotContact(
   console.log('[HubSpot] upsert contact', JSON.stringify({ has_summary: !!payload.clara_chat_summary, has_session_url: !!payload.clara_session_url }));
 
   try {
-    const lookup = await lookupExistingLifecycleStage(payload.email, apiKey);
+    const lookup = await lookupExistingContact(payload.email, apiKey);
     // If lookup failed we omit lifecycle rather than risk moving an existing
     // contact backwards (for example Customer or SQL down to Lead).
     const stage = lookup.lookupFailed
       ? undefined
       : lifecycleStageForUpsert(lookup.found ? (lookup.stage ?? '') : null, payload.lifecyclestage);
+    const leadSource = leadSourceForUpsert(
+      lookup.found ? (lookup.leadSource ?? '') : null,
+      payload.lead_source,
+      lookup.lookupFailed,
+    );
 
     const properties: Record<string, string> = {
       email: payload.email,
-      lead_source: payload.lead_source ?? 'Website',
     };
+    if (leadSource) properties.lead_source = leadSource;
     if (stage) properties.lifecyclestage = stage;
 
     if (payload.firstname) properties.firstname = payload.firstname;

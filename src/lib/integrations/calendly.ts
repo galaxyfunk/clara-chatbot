@@ -3,12 +3,64 @@ import { summarizeConversation } from '@/lib/chat/summarize';
 import { createClient } from '@supabase/supabase-js';
 import type { ChatMessage } from '@/types/chat';
 
-interface CalendlyBookingPayload {
+export interface CalendlyBookingPayload {
   email: string;
   name: string | null;
   eventName: string;
   startTime: string | null;
   sessionToken?: string;
+  utmSource?: string | null;
+}
+
+export interface CalendlyWebhookBody {
+  event?: string;
+  payload?: {
+    email?: string;
+    name?: string;
+    scheduled_event?: { name?: string; start_time?: string };
+    tracking?: {
+      utm_source?: string;
+      utm_medium?: string;
+      utm_content?: string;
+    };
+  };
+}
+
+/**
+ * Clara booking links always set utm_source=clara (see appendUtmParams in
+ * src/lib/chat/engine.ts). Website and direct bookings do not.
+ */
+export function bookingCameThroughClara(utmSource?: string | null): boolean {
+  return (utmSource ?? '').trim().toLowerCase() === 'clara';
+}
+
+/**
+ * Stamp lead_source Clara only when the booking arrived through Clara.
+ * Otherwise leave lead_source unset so an existing value is not overwritten.
+ */
+export function leadSourceForClaraBooking(utmSource?: string | null): string | undefined {
+  return bookingCameThroughClara(utmSource) ? 'Clara' : undefined;
+}
+
+export function bookingPayloadFromCalendlyWebhook(
+  body: CalendlyWebhookBody,
+): CalendlyBookingPayload | null {
+  const email = typeof body.payload?.email === 'string' ? body.payload.email : undefined;
+  if (!email) return null;
+
+  const name = body.payload?.name;
+  const eventName = body.payload?.scheduled_event?.name;
+  const startTime = body.payload?.scheduled_event?.start_time;
+  const tracking = body.payload?.tracking;
+
+  return {
+    email,
+    name: typeof name === 'string' ? name : null,
+    eventName: typeof eventName === 'string' && eventName ? eventName : 'Discovery Call',
+    startTime: typeof startTime === 'string' ? startTime : null,
+    sessionToken: typeof tracking?.utm_content === 'string' ? tracking.utm_content : undefined,
+    utmSource: typeof tracking?.utm_source === 'string' ? tracking.utm_source : undefined,
+  };
 }
 
 export async function handleCalendlyBooking(payload: CalendlyBookingPayload): Promise<void> {
@@ -56,12 +108,13 @@ export async function handleCalendlyBooking(payload: CalendlyBookingPayload): Pr
     }
 
     const note = `Booked: ${eventName}${startTime ? ` — ${new Date(startTime).toLocaleString()}` : ''}`;
+    const leadSource = leadSourceForClaraBooking(payload.utmSource);
 
     const hubspotPayload = {
       email,
       ...(name ? { firstname: name.split(' ')[0], lastname: name.split(' ').slice(1).join(' ') || undefined } : {}),
       lifecyclestage: 'lead',
-      lead_source: 'Clara',
+      ...(leadSource ? { lead_source: leadSource } : {}),
       clara_chat_summary: claraChatSummary,
       clara_session_url: claraSessionUrl,
     };
